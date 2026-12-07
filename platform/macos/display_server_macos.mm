@@ -3924,6 +3924,29 @@ DisplayServerMacOS::DisplayServerMacOS(const String &p_rendering_driver, Display
 	}
 #endif
 
+#if defined(VULKAN_ENABLED)
+	if (!rendering_context && rendering_driver == "metal") {
+#ifdef METAL_ENABLED
+		WARN_PRINT("Your video card drivers seem not to support Metal, switching to Vulkan.");
+#endif
+		rendering_driver = "vulkan";
+		rendering_context = memnew(RenderingContextDriverVulkanMacOS);
+	}
+#endif
+#if defined(METAL_ENABLED)
+	if (!rendering_context && rendering_driver == "vulkan") {
+#ifdef VULKAN_ENABLED
+		WARN_PRINT("Your video card drivers seem not to support Vulkan, switching to Metal.");
+#endif
+		rendering_driver = "metal";
+		rendering_context = memnew(RenderingContextDriverMetal);
+	}
+#endif
+	if (!rendering_context && (rendering_driver == "vulkan" || rendering_driver == "metal")) {
+		r_error = ERR_CANT_CREATE;
+		ERR_FAIL_MSG("Could not initialize " + rendering_driver);
+	}
+
 	if (rendering_context) {
 		if (rendering_context->initialize() != OK) {
 			memdelete(rendering_context);
@@ -4000,7 +4023,10 @@ DisplayServerMacOS::DisplayServerMacOS(const String &p_rendering_driver, Display
 	}
 
 	DisplayServerEnums::WindowID main_window = _create_window(p_mode, p_vsync_mode, Rect2i(window_position, p_resolution));
-	ERR_FAIL_COND(main_window == DisplayServerEnums::INVALID_WINDOW_ID);
+	if (main_window == DisplayServerEnums::INVALID_WINDOW_ID) {
+		r_error = ERR_CANT_CREATE;
+		ERR_FAIL_MSG("Could not create main window.");
+	}
 	for (int i = 0; i < DisplayServerEnums::WINDOW_FLAG_MAX; i++) {
 		if (p_flags & (1 << i)) {
 			window_set_flag(DisplayServerEnums::WindowFlags(i), true, main_window);
@@ -4034,7 +4060,14 @@ DisplayServerMacOS::DisplayServerMacOS(const String &p_rendering_driver, Display
 #if defined(RD_ENABLED)
 	if (rendering_context) {
 		rendering_device = memnew(RenderingDevice);
-		rendering_device->initialize(rendering_context, DisplayServerEnums::MAIN_WINDOW_ID);
+		if (rendering_device->initialize(rendering_context, DisplayServerEnums::MAIN_WINDOW_ID) != OK) {
+			memdelete(rendering_device);
+			rendering_device = nullptr;
+			memdelete(rendering_context);
+			rendering_context = nullptr;
+			r_error = ERR_UNAVAILABLE;
+			return;
+		}
 		rendering_device->screen_create(DisplayServerEnums::MAIN_WINDOW_ID);
 
 		RendererCompositorRD::make_current();
